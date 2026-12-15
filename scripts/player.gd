@@ -12,8 +12,8 @@ const FRICTION := 11.0
 const JUMP_VELOCITY := 6.6
 const GRAVITY := 18.0
 const MOUSE_SENS := 0.0022
-const BASE_FOV := 80.0
-const ADS_FOV := 60.0
+const BASE_FOV := 66.0
+const ADS_FOV := 46.0
 
 var head: Node3D
 var camera: Camera3D
@@ -30,6 +30,13 @@ var cam_kick_vel := 0.0
 var cam_roll := 0.0
 var was_on_floor := true
 var strafe_lean := 0.0
+var step_phase := 0.0
+var step_bob := 0.0
+var land_dip := 0.0
+var land_dip_vel := 0.0
+var look_tilt := 0.0
+var look_delta_x := 0.0
+var head_base_y := 1.62
 
 signal fired(origin: Vector3, dir: Vector3)
 signal landed(strength: float)
@@ -71,6 +78,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var rel: Vector2 = event.relative
 		yaw -= rel.x * MOUSE_SENS
 		pitch -= rel.y * MOUSE_SENS
+		look_delta_x += rel.x
 		pitch = clampf(pitch, -1.45, 1.45)
 		viewmodel.add_look_delta(rel)
 	elif event is InputEventMouseButton and event.pressed:
@@ -80,7 +88,22 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	rotation.y = yaw
 	head.rotation.x = pitch + cam_kick
-	head.position.y = lerpf(head.position.y, head_height, 1.0 - exp(-14.0 * delta))
+	# 落地下压弹簧：落地瞬间镜头向下沉一下再回弹
+	land_dip_vel += -land_dip * 190.0 * delta
+	land_dip_vel *= exp(-16.0 * delta)
+	land_dip += land_dip_vel * delta
+	# 步行头部起伏（每一步一次上下，左右轻微摆）
+	var speed_h := Vector2(velocity.x, velocity.z).length()
+	var bob_target := 0.0
+	if is_on_floor() and speed_h > 0.4:
+		bob_target = clampf(speed_h / 7.4, 0.0, 1.0)
+		step_phase += delta * lerpf(7.2, 11.0, clampf(speed_h / 7.4, 0.0, 1.0))
+	step_bob = lerpf(step_bob, bob_target, 1.0 - exp(-10.0 * delta))
+	var bob_y := (absf(sin(step_phase)) - 0.5) * 0.028 * step_bob
+	var bob_x := sin(step_phase) * 0.014 * step_bob
+	head_base_y = lerpf(head_base_y, head_height, 1.0 - exp(-14.0 * delta))
+	head.position.y = head_base_y + bob_y - land_dip
+	head.position.x = bob_x
 
 	# 相机后坐恢复弹簧
 	cam_kick_vel += -cam_kick * 260.0 * delta
@@ -96,13 +119,18 @@ func _process(delta: float) -> void:
 	if not demo_controlled and enabled:
 		strafe = Input.get_axis("move_left", "move_right")
 	strafe_lean = lerpf(strafe_lean, -strafe * 0.022, 1.0 - exp(-10.0 * delta))
-	camera.rotation.z = strafe_lean
+	look_tilt = lerpf(look_tilt, clampf(-look_delta_x * 0.02, -0.03, 0.03), 1.0 - exp(-8.0 * delta))
+	look_delta_x = 0.0
+	camera.rotation.z = strafe_lean + look_tilt
 	camera.position.x = strafe_lean * 0.25
 
 	# 同步给 ViewModel
 	viewmodel.move_speed = Vector2(velocity.x, velocity.z).length()
 	viewmodel.grounded = is_on_floor()
 	viewmodel.vertical_vel = velocity.y
+	# 横移输入（供 viewmodel 做枪身侧倾）
+	var local_side := Vector3(velocity.x, 0.0, velocity.z).dot(global_basis.x)
+	viewmodel.strafe_input = clampf(local_side / 4.8, -1.0, 1.0)
 
 	if not demo_controlled and enabled:
 		viewmodel.ads_input = Input.is_action_pressed("aim")
@@ -117,6 +145,7 @@ func _process(delta: float) -> void:
 		var strength := clampf(absf(velocity.y) / 9.0, 0.2, 1.0)
 		viewmodel.on_land(strength)
 		cam_kick_vel += 0.9 * strength
+		land_dip_vel += 0.55 * strength
 		landed.emit(strength)
 	was_on_floor = is_on_floor()
 
@@ -166,7 +195,7 @@ func _on_shot_fired() -> void:
 	dir = (dir + camera.global_basis.x * randf_range(-spread, spread) + camera.global_basis.y * randf_range(-spread, spread)).normalized()
 
 	# 相机上跳
-	cam_kick_vel += lerpf(1.5, 0.85, viewmodel.ads_amount) * (1.0 + viewmodel.kick_streak * 0.06)
+	cam_kick_vel += lerpf(1.75, 0.95, viewmodel.ads_amount) * (1.0 + viewmodel.kick_streak * 0.06)
 
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0)
