@@ -1,0 +1,211 @@
+extends CharacterBody3D
+class_name Player
+## 第一人称控制器：移动、视角、开火判定、相机后坐，并把运动状态喂给 ViewModel
+
+const WALK_SPEED := 4.8
+const SPRINT_SPEED := 7.4
+const ADS_SPEED := 3.1
+const CROUCH_SPEED := 2.5
+const ACCEL := 38.0
+const AIR_ACCEL := 9.0
+const FRICTION := 11.0
+const JUMP_VELOCITY := 6.6
+const GRAVITY := 18.0
+const MOUSE_SENS := 0.0022
+const BASE_FOV := 80.0
+const ADS_FOV := 60.0
+
+var head: Node3D
+var camera: Camera3D
+var viewmodel: ViewModel
+var enabled := true
+var demo_controlled := false
+
+var yaw := 0.0
+var pitch := 0.0
+var head_height := 1.62
+var crouching := false
+var cam_kick := 0.0
+var cam_kick_vel := 0.0
+var cam_roll := 0.0
+var was_on_floor := true
+var strafe_lean := 0.0
+
+signal fired(origin: Vector3, dir: Vector3)
+signal landed(strength: float)
+
+func _ready() -> void:
+	yaw = rotation.y
+	# 碰撞胶囊
+	var shape := CollisionShape3D.new()
+	shape.name = "Body"
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.34
+	capsule.height = 1.75
+	shape.shape = capsule
+	shape.position = Vector3(0.0, 0.875, 0.0)
+	add_child(shape)
+
+	head = Node3D.new()
+	head.name = "Head"
+	head.position = Vector3(0.0, 1.62, 0.0)
+	add_child(head)
+
+	camera = Camera3D.new()
+	camera.name = "Camera"
+	camera.current = true
+	camera.fov = BASE_FOV
+	camera.near = 0.012
+	camera.far = 300.0
+	head.add_child(camera)
+
+	viewmodel = ViewModel.new()
+	viewmodel.name = "ViewModel"
+	camera.add_child(viewmodel)
+	viewmodel.shot_fired.connect(_on_shot_fired)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not enabled or demo_controlled:
+		return
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var rel: Vector2 = event.relative
+		yaw -= rel.x * MOUSE_SENS
+		pitch -= rel.y * MOUSE_SENS
+		pitch = clampf(pitch, -1.45, 1.45)
+		viewmodel.add_look_delta(rel)
+	elif event is InputEventMouseButton and event.pressed:
+		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _process(delta: float) -> void:
+	rotation.y = yaw
+	head.rotation.x = pitch + cam_kick
+	head.position.y = lerpf(head.position.y, head_height, 1.0 - exp(-14.0 * delta))
+
+	# 相机后坐恢复弹簧
+	cam_kick_vel += -cam_kick * 260.0 * delta
+	cam_kick_vel *= exp(-22.0 * delta)
+	cam_kick += cam_kick_vel * delta
+
+	# 相机 FOV：ADS 时收窄
+	var ads := viewmodel.ads_amount
+	camera.fov = lerpf(BASE_FOV, ADS_FOV, ads)
+
+	# 横移时轻微倾斜
+	var strafe := 0.0
+	if not demo_controlled and enabled:
+		strafe = Input.get_axis("move_left", "move_right")
+	strafe_lean = lerpf(strafe_lean, -strafe * 0.022, 1.0 - exp(-10.0 * delta))
+	camera.rotation.z = strafe_lean
+	camera.position.x = strafe_lean * 0.25
+
+	# 同步给 ViewModel
+	viewmodel.move_speed = Vector2(velocity.x, velocity.z).length()
+	viewmodel.grounded = is_on_floor()
+	viewmodel.vertical_vel = velocity.y
+
+	if not demo_controlled and enabled:
+		viewmodel.ads_input = Input.is_action_pressed("aim")
+		viewmodel.sprint_input = Input.is_action_pressed("sprint") and Input.get_axis("move_back", "move_forward") > 0.1
+		if Input.is_action_pressed("fire"):
+			viewmodel.try_fire()
+		if Input.is_action_just_pressed("reload"):
+			viewmodel.start_reload()
+
+	# 落地检测
+	if is_on_floor() and not was_on_floor:
+		var strength := clampf(absf(velocity.y) / 9.0, 0.2, 1.0)
+		viewmodel.on_land(strength)
+		cam_kick_vel += 0.9 * strength
+		landed.emit(strength)
+	was_on_floor = is_on_floor()
+
+func _physics_process(delta: float) -> void:
+	if not demo_controlled:
+		if not is_on_floor():
+			velocity.y -= GRAVITY * delta
+		elif enabled and Input.is_action_just_pressed("jump"):
+			velocity.y = JUMP_VELOCITY
+
+		var input_dir := Vector2.ZERO
+		if enabled:
+			input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+		var wish := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y))
+		wish.y = 0.0
+		if wish.length() > 1.0:
+			wish = wish.normalized()
+
+		var speed := WALK_SPEED
+		if Input.is_action_pressed("sprint") and input_dir.y < -0.1 and not viewmodel.ads_input:
+			speed = SPRINT_SPEED
+		if viewmodel.ads_input:
+			speed = ADS_SPEED
+		if Input.is_action_pressed("crouch"):
+			speed = CROUCH_SPEED
+		head_height = 1.05 if Input.is_action_pressed("crouch") else 1.62
+
+		var target := wish * speed
+		if is_on_floor():
+			velocity.x = move_toward(velocity.x, target.x, ACCEL * delta)
+			velocity.z = move_toward(velocity.z, target.z, ACCEL * delta)
+			if wish.length() < 0.05:
+				velocity.x = move_toward(velocity.x, 0.0, FRICTION * delta * 2.0)
+				velocity.z = move_toward(velocity.z, 0.0, FRICTION * delta * 2.0)
+		else:
+			velocity.x = move_toward(velocity.x, target.x, AIR_ACCEL * delta)
+			velocity.z = move_toward(velocity.z, target.z, AIR_ACCEL * delta)
+		move_and_slide()
+
+func _on_shot_fired() -> void:
+	if demo_controlled:
+		return
+	# 命中判定：从相机中心发射射线，带扩散
+	var origin := camera.global_position
+	var dir := -camera.global_basis.z
+	var spread := lerpf(0.012, 0.0015, viewmodel.ads_amount)
+	dir = (dir + camera.global_basis.x * randf_range(-spread, spread) + camera.global_basis.y * randf_range(-spread, spread)).normalized()
+
+	# 相机上跳
+	cam_kick_vel += lerpf(1.5, 0.85, viewmodel.ads_amount) * (1.0 + viewmodel.kick_streak * 0.06)
+
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0)
+	q.exclude = [get_rid()]
+	q.collide_with_areas = true
+	var res := space.intersect_ray(q)
+	Game.register_shot()
+	if res.is_empty():
+		Game.register_miss()
+		fired.emit(origin, dir)
+		return
+	var collider: Object = res["collider"]
+	var hit_pos: Vector3 = res["position"]
+	var headshot := false
+	if collider != null and collider.has_method("take_hit"):
+		headshot = bool(collider.call("is_head", hit_pos))
+		collider.call("take_hit", headshot, hit_pos, dir)
+		fired.emit(origin, dir)
+
+func aim_at(target_pos: Vector3) -> void:
+	# 测试/演示用：直接对准目标
+	var from := global_position + Vector3(0.0, head_height, 0.0)
+	var d := target_pos - from
+	yaw = atan2(-d.x, -d.z)
+	pitch = atan2(d.y, Vector2(d.x, d.z).length())
+	rotation.y = yaw
+
+func fire_once() -> void:
+	viewmodel.try_fire()
+
+func set_ads(on: bool) -> void:
+	viewmodel.ads_input = on
+
+func set_sprint(on: bool) -> void:
+	viewmodel.sprint_input = on
+
+func teleport(pos: Vector3, look_yaw: float, look_pitch: float = 0.0) -> void:
+	global_position = pos
+	velocity = Vector3.ZERO
+	yaw = look_yaw
+	pitch = look_pitch
+	rotation.y = yaw
