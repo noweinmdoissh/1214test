@@ -14,6 +14,7 @@ const FIRE_INTERVAL := 0.096
 const RELOAD_TIME := 2.8
 const ADS_TIME := 0.17
 const SPRINT_TIME := 0.24
+const ADS_FOV := 46.0
 
 const POS_HIP := Vector3(0.192, -0.190, -0.352)
 const POS_ADS := Vector3(0.0, -0.088, -0.272)
@@ -216,6 +217,15 @@ func _build_fill_light() -> void:
 #  对外接口
 # =========================================================
 
+func weapon_name() -> String:
+	return "VX-9  CARBINE"
+
+func ads_fov() -> float:
+	return ADS_FOV
+
+func mag_size() -> int:
+	return MAG_SIZE
+
 func add_look_delta(rel: Vector2) -> void:
 	look_delta += rel
 
@@ -231,7 +241,7 @@ func try_fire() -> bool:
 
 	# 后坐冲量：枪身向后(+Z) + 枪口上抬(+X) + 随机偏航/横滚
 	recoil_vel_pos += Vector3(randf_range(-0.22, 0.22), randf_range(-0.06, 0.18), 1.55) * ads_scale * streak_scale
-	recoil_vel_rot += Vector3(randf_range(1.9, 2.7), randf_range(-0.35, 0.35), randf_range(-0.85, 0.85)) * ads_scale * streak_scale
+	recoil_vel_rot += Vector3(randf_range(2.2, 3.1), randf_range(-0.35, 0.35), randf_range(-0.85, 0.85)) * ads_scale * streak_scale
 
 	muzzle_timer = muzzle_time
 	_spawn_shell()

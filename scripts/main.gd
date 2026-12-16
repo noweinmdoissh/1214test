@@ -17,6 +17,7 @@ var demo_step := 0
 var demo_fired_at := -1.0
 var demo_record := false
 var demo_started := false
+var demo_weapon := "rifle"
 
 var muzzle_light_flicker := 0.0
 var trail_nodes: Array = []
@@ -69,6 +70,8 @@ func _parse_args() -> void:
 				demo_name = "reel"
 		if arg == "--record":
 			demo_record = true
+		if arg.begins_with("--weapon="):
+			demo_weapon = arg.substr(9)
 
 # =========================================================
 #  场景搭建
@@ -363,7 +366,8 @@ func _build_player() -> void:
 func _on_reset() -> void:
 	for t in targets:
 		t.force_respawn_now()
-	player.viewmodel.reset()
+	for wid in player.weapons:
+		player.weapons[wid].reset()
 	player.teleport(SPAWN_POS, 0.0, 0.0)
 
 # =========================================================
@@ -414,7 +418,7 @@ func _build_hud() -> void:
 	labels["weapon"].size = Vector2(130, 18)
 
 	# 左下：操作提示
-	labels["help"] = _mk_label(Vector2(28, 800), "WASD 移动  鼠标 视角  LMB 射击  RMB 机瞄\nR 换弹  Shift 冲刺  Space 跳跃  C 下蹲  F1 重置  F2 自动演示", 14, Color(0.70, 0.74, 0.84))
+	labels["help"] = _mk_label(Vector2(28, 800), "WASD 移动  鼠标 视角  LMB 射击  RMB 机瞄\nR 换弹  Shift 冲刺  Space 跳跃  C 下蹲\nQ 切换武器  1 步枪  2 手枪  F1 重置  F2 自动演示", 14, Color(0.70, 0.74, 0.84))
 	labels["help"].add_theme_constant_override("line_spacing", 4)
 
 	# 演示字幕
@@ -496,6 +500,7 @@ func _update_hud(delta: float) -> void:
 	var vm := player.viewmodel
 	labels["action"].text = vm.action_label()
 	labels["ammo"].text = "%02d" % vm.ammo
+	labels["weapon"].text = vm.weapon_name()
 	if vm.ammo <= 8:
 		labels["ammo"].add_theme_color_override("font_color", Color(1.0, 0.40, 0.22))
 	else:
@@ -511,7 +516,7 @@ func _update_hud(delta: float) -> void:
 		labels["start"].visible = Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
 
 	# 准星扩散随移动/后坐
-	var target_gap := 5.0 + vm.move_speed * 1.1 + vm.recoil_pos.z * 55.0
+	var target_gap: float = 5.0 + vm.move_speed * 1.1 + vm.recoil_pos.z * 55.0
 	if vm.sprinting:
 		target_gap = 16.0
 	if vm.ads_amount > 0.5:
@@ -625,7 +630,9 @@ func _start_demo() -> void:
 	player.demo_controlled = true
 	player.enabled = false
 	player.teleport(SPAWN_POS, 0.0, 0.0)
-	player.viewmodel.reset()
+	player.set_weapon(demo_weapon)
+	for wid in player.weapons:
+		player.weapons[wid].reset()
 	player.viewmodel.ads_input = false
 	player.viewmodel.sprint_input = false
 	labels["demo"].visible = true

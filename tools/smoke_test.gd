@@ -108,6 +108,40 @@ func _run() -> void:
 	_check("headshot_scores", game.score > prev_score, "score=%d" % game.score)
 	_check("headshot_damages", target.hp < 100, "hp=%.0f" % target.hp)
 
+	# 9) 手枪：切换武器、弹药/射速、换弹、ADS FOV
+	player.set_weapon("pistol")
+	await get_tree().process_frame
+	var pistol = player.viewmodel
+	_check("switch_to_pistol", player.weapon_id == "pistol" and pistol != vm, "id=%s" % player.weapon_id)
+	_check("pistol_mag_size", pistol.ammo == 15, str(pistol.ammo))
+	_check("pistol_weapon_name", pistol.weapon_name().find("P-9") >= 0, pistol.weapon_name())
+	_check("rifle_hidden", not vm.visible and pistol.visible)
+	# 单发 + 射速：第一枪成功、紧接着第二枪被冷却拦下
+	pistol.fire_cooldown = 0.0
+	_check("pistol_fires", pistol.try_fire() and pistol.ammo == 14, str(pistol.ammo))
+	_check("pistol_semi_auto_cooldown", not pistol.try_fire())
+	# 手枪换弹
+	pistol.ammo = 0
+	pistol.start_reload()
+	_check("pistol_reload_starts", pistol.reloading)
+	var pframes := 0
+	while pistol.reloading and pframes < 900:
+		await get_tree().process_frame
+		pframes += 1
+	_check("pistol_reload_completes", pistol.ammo == 15 and not pistol.reloading, "frames=%d ammo=%d" % [pframes, pistol.ammo])
+	# 手枪 ADS：FOV 收窄到 52
+	Input.action_press("aim")
+	for i in 30:
+		await get_tree().process_frame
+	_check("pistol_ads_reaches_full", pistol.ads_amount > 0.9, "%.2f" % pistol.ads_amount)
+	_check("pistol_ads_fov", absf(player.camera.fov - 52.0) < 1.0, "%.1f" % player.camera.fov)
+	Input.action_release("aim")
+	# 切回步枪，步枪应恢复可见与可用
+	player.set_weapon("rifle")
+	await get_tree().process_frame
+	_check("switch_back_to_rifle", player.weapon_id == "rifle" and vm.visible and not pistol.visible)
+	_check("rifle_ammo_restored", vm.ammo == 30, str(vm.ammo))
+
 	print("\n".join(report))
 	print("SMOKE_RESULT fail=%d" % fail)
 	get_tree().quit(0 if fail == 0 else 1)

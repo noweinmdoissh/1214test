@@ -13,11 +13,12 @@ const JUMP_VELOCITY := 6.6
 const GRAVITY := 18.0
 const MOUSE_SENS := 0.0022
 const BASE_FOV := 66.0
-const ADS_FOV := 46.0
 
 var head: Node3D
 var camera: Camera3D
-var viewmodel: ViewModel
+var viewmodel: Node3D          # 当前武器 viewmodel（ViewModel 或 PistolViewModel）
+var weapon_id := "rifle"
+var weapons := {}               # id -> viewmodel 实例
 var enabled := true
 var demo_controlled := false
 
@@ -66,10 +67,36 @@ func _ready() -> void:
 	camera.far = 300.0
 	head.add_child(camera)
 
-	viewmodel = ViewModel.new()
-	viewmodel.name = "ViewModel"
-	camera.add_child(viewmodel)
-	viewmodel.shot_fired.connect(_on_shot_fired)
+	_register_weapon("rifle", ViewModel.new())
+	_register_weapon("pistol", PistolViewModel.new())
+	equip("rifle", true)
+
+func _register_weapon(id: String, vm: Node3D) -> void:
+	vm.name = "ViewModel_" + id
+	vm.visible = false
+	camera.add_child(vm)
+	vm.shot_fired.connect(_on_shot_fired)
+	weapons[id] = vm
+
+func equip(id: String, instant: bool = false) -> void:
+	if not weapons.has(id):
+		return
+	for wid in weapons:
+		weapons[wid].visible = false
+	weapon_id = id
+	viewmodel = weapons[id]
+	viewmodel.visible = true
+	# 切枪后重置该武器的输入状态，避免沿用旧武器的 ADS/冲刺
+	viewmodel.ads_input = false
+	viewmodel.sprint_input = false
+	if not instant:
+		# 切枪过渡：枪身从下方抬起（复用 sway 通道做一点入场位移）
+		viewmodel.sway = Vector2(0.015, 0.01)
+	else:
+		viewmodel.reset()
+
+func next_weapon() -> void:
+	equip("pistol" if weapon_id == "rifle" else "rifle")
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not enabled or demo_controlled:
@@ -110,9 +137,9 @@ func _process(delta: float) -> void:
 	cam_kick_vel *= exp(-22.0 * delta)
 	cam_kick += cam_kick_vel * delta
 
-	# 相机 FOV：ADS 时收窄
-	var ads := viewmodel.ads_amount
-	camera.fov = lerpf(BASE_FOV, ADS_FOV, ads)
+	# 相机 FOV：ADS 时收窄（每把武器自带 ADS FOV）
+	var ads: float = viewmodel.ads_amount
+	camera.fov = lerpf(BASE_FOV, float(viewmodel.ads_fov()), ads)
 
 	# 横移时轻微倾斜
 	var strafe := 0.0
@@ -139,6 +166,12 @@ func _process(delta: float) -> void:
 			viewmodel.try_fire()
 		if Input.is_action_just_pressed("reload"):
 			viewmodel.start_reload()
+		if Input.is_action_just_pressed("weapon_switch"):
+			next_weapon()
+		if Input.is_action_just_pressed("weapon_1"):
+			equip("rifle")
+		if Input.is_action_just_pressed("weapon_2"):
+			equip("pistol")
 
 	# 落地检测
 	if is_on_floor() and not was_on_floor:
@@ -191,11 +224,15 @@ func _on_shot_fired() -> void:
 	# 命中判定：从相机中心发射射线，带扩散
 	var origin := camera.global_position
 	var dir := -camera.global_basis.z
-	var spread := lerpf(0.012, 0.0015, viewmodel.ads_amount)
+	var base_spread := 0.006 if weapon_id == "pistol" else 0.012
+	var ads_spread := 0.0008 if weapon_id == "pistol" else 0.0015
+	var spread := lerpf(base_spread, ads_spread, viewmodel.ads_amount)
 	dir = (dir + camera.global_basis.x * randf_range(-spread, spread) + camera.global_basis.y * randf_range(-spread, spread)).normalized()
 
-	# 相机上跳
-	cam_kick_vel += lerpf(1.75, 0.95, viewmodel.ads_amount) * (1.0 + viewmodel.kick_streak * 0.06)
+	# 相机上跳（手枪单发上跳更猛、射速更慢）
+	var kick_base := 1.05 if weapon_id == "pistol" else 1.75
+	var kick_ads := 0.70 if weapon_id == "pistol" else 0.95
+	cam_kick_vel += lerpf(kick_base, kick_ads, viewmodel.ads_amount) * (1.0 + viewmodel.kick_streak * 0.06)
 
 	var space := get_world_3d().direct_space_state
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 120.0)
@@ -225,6 +262,9 @@ func aim_at(target_pos: Vector3) -> void:
 
 func fire_once() -> void:
 	viewmodel.try_fire()
+
+func set_weapon(id: String) -> void:
+	equip(id, true)
 
 func set_ads(on: bool) -> void:
 	viewmodel.ads_input = on

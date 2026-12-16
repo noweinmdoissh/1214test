@@ -27,6 +27,8 @@ Web 版在 `build/web/`，需要 HTTP 服务（如 `python3 -m http.server -d bu
 | Space | 跳跃 / 落地冲击 |
 | C | 下蹲 |
 | Esc | 释放鼠标 |
+| Q | 切换武器（步枪 ↔ 手枪） |
+| 1 / 2 | 直接切步枪 / 手枪 |
 | F1 | 重置场地 |
 | F2 | 播放自动演示序列 |
 
@@ -48,6 +50,13 @@ Web 版在 `build/web/`，需要 HTTP 服务（如 `python3 -m http.server -d bu
 9. **横移侧倾**：左右平移时枪身朝移动方向滚转、轻微外摆（`strafe_input`），腰射最明显、ADS 时衰减。
 10. **相机动态**：步行时头部起伏（上下 + 左右摆）、落地下压弹簧、鼠标转向头部滚转、横移镜头倾斜；开火时相机上跳略增强。
 
+### 手枪（`scripts/pistol_viewmodel.gd`，分支 `feature/pistol-hands`）
+
+- 15 发弹匣、半自动射速 0.17s、单发后坐更强；`Player.equip("pistol")` 切换，步枪/手枪各自保留 ammo 与姿态。
+- 双手握持：右手握把 + 食指扣扳机（可动），左手托握；FOV 基础 66 → ADS 52。
+- 腰射构图：`POS_HIP = (0.150, -0.100, -0.360)`、`ROT_HIP = (0.12, 0.24, -0.14)`、`GUN_SCALE = 1.16`，枪口朝前略偏左上，枪身占画面右下。
+- 换弹：旧弹匣沿握把轴线退出并抛落 → 左手从画面左下取新弹匣送入握把 → 拍底 → 拉滑套上膛。
+
 ### 视角与构图（2026-12-16 调整）
 
 - 腰射位 `POS_HIP = (0.192, -0.190, -0.352)`、ADS 位 `POS_ADS = (0, -0.088, -0.272)`，枪身缩放 1.0，基础 FOV 66 / ADS FOV 46 —— 枪身比之前更近、更大、更占画面右下角。
@@ -55,7 +64,8 @@ Web 版在 `build/web/`，需要 HTTP 服务（如 `python3 -m http.server -d bu
 
 ## 文件
 
-- `scripts/viewmodel.gd` — 武器动画控制器 + 程序化枪模/弹匣/手臂建模
+- `scripts/viewmodel.gd` — 步枪武器动画控制器 + 程序化枪模/弹匣/手臂建模
+- `scripts/pistol_viewmodel.gd` — 手枪 viewmodel：双手握持、套筒后坐/空仓挂机、换弹（退匣/送匣/拍底/拉滑套），接口与步枪一致
 - `scripts/player.gd` — 第一人称控制器、命中射线、相机后坐/FOV
 - `scripts/target.gd` — 人形靶（受击、爆头、倒地、重生）
 - `scripts/main.gd` — 场景搭建（写实训练场）、HUD、演示序列
